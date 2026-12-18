@@ -662,6 +662,18 @@ func TestReadVSIXManifest(t *testing.T) {
 			},
 		},
 		{
+			name: "Underscores",
+			manifest: &storage.VSIXManifest{
+				Metadata: storage.VSIXMetadata{
+					Identity: storage.VSIXIdentity{
+						Publisher: "f_o",
+						ID:        "b_r",
+						Version:   "1.2.3",
+					},
+				},
+			},
+		},
+		{
 			name: "SpaceSeparatedFlags",
 			manifest: &storage.VSIXManifest{
 				Metadata: storage.VSIXMetadata{

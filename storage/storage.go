@@ -351,7 +351,9 @@ func parseVSIXManifest(reader io.Reader) (*VSIXManifest, error) {
 }
 
 // https://github.com/microsoft/vscode-vsce/blob/main/src/validation.ts#L6
-var nameRe = regexp.MustCompile("(?i)^[a-z0-9][a-z0-9-]*$")
+// We also allow underscores since Open VSX allows it, and some internal
+// extensions may use it as well.
+var nameRe = regexp.MustCompile("(?i)^[a-z0-9][a-z0-9-_]*$")
 
 // validateManifest checks a manifest for issues.
 func validateManifest(manifest *VSIXManifest) error {
