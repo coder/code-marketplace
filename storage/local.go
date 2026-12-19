@@ -11,8 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/xerrors"
-
 	"cdr.dev/slog"
 	"github.com/coder/code-marketplace/storage/easyzip"
 )
@@ -94,8 +92,7 @@ func (s *Local) list(ctx context.Context) []extension {
 	return list
 }
 
-
-func (s *Local) AddExtension(ctx context.Context, manifest *VSIXManifest, vsix []byte, extra ...File) (string, error) {
+func (s *Local) AddExtension(ctx context.Context, manifest *VSIXManifest, vsix []byte) (string, error) {
 	// Extract the zip to the correct path.
 	identity := manifest.Metadata.Identity
 	dir := filepath.Join(s.extdir, identity.Publisher, identity.ID, Version{
@@ -141,21 +138,6 @@ func (s *Local) AddExtension(ctx context.Context, manifest *VSIXManifest, vsix [
 	w.Close()
 	if err != nil {
 		return "", err
-	}
-
-	for _, file := range extra {
-		if err := root.MkdirAll(filepath.Dir(file.RelativePath), 0o755); err != nil {
-			return "", err
-		}
-		w, err := root.OpenFile(file.RelativePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-		if err != nil {
-			return dir, xerrors.Errorf("write extra file %q: %w", file.RelativePath, err)
-		}
-		_, err = w.Write(file.Content)
-		w.Close()
-		if err != nil {
-			return dir, xerrors.Errorf("write extra file %q: %w", file.RelativePath, err)
-		}
 	}
 
 	return dir, nil
