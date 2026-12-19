@@ -216,7 +216,7 @@ func (s *Artifactory) upload(ctx context.Context, endpoint string, r io.Reader) 
 	return code, nil
 }
 
-func (s *Artifactory) AddExtension(ctx context.Context, manifest *VSIXManifest, vsix []byte, extra ...File) (string, error) {
+func (s *Artifactory) AddExtension(ctx context.Context, manifest *VSIXManifest, vsix []byte) (string, error) {
 	// Extract the zip to the correct path.
 	identity := manifest.Metadata.Identity
 	dir := path.Join(identity.Publisher, identity.ID, Version{
@@ -263,13 +263,6 @@ func (s *Artifactory) AddExtension(ctx context.Context, manifest *VSIXManifest, 
 	_, err = s.upload(ctx, path.Join(dir, vsixName), bytes.NewReader(vsix))
 	if err != nil {
 		return "", err
-	}
-
-	for _, file := range extra {
-		_, err := s.upload(ctx, path.Join(dir, file.RelativePath), bytes.NewReader(file.Content))
-		if err != nil {
-			return "", err
-		}
 	}
 
 	return s.uri + dir, nil

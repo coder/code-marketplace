@@ -235,9 +235,8 @@ func (vs ByVersion) Less(i, j int) bool {
 
 type Storage interface {
 	// AddExtension adds the provided VSIX into storage and returns the location
-	// for verification purposes. Extra files can be included, but not required.
-	// All extra files will be placed relative to the manifest outside the vsix.
-	AddExtension(ctx context.Context, manifest *VSIXManifest, vsix []byte, extra ...File) (string, error)
+	// for verification purposes.
+	AddExtension(ctx context.Context, manifest *VSIXManifest, vsix []byte) (string, error)
 	// FileServer provides a handler for fetching extension repository files from
 	// a client.
 	FileServer() http.Handler
@@ -261,11 +260,6 @@ type Storage interface {
 	// [0]).  If the function returns an error the error is immediately returned
 	// which aborts the walk.
 	WalkExtensions(ctx context.Context, fn func(manifest *VSIXManifest, versions []Version) error) error
-}
-
-type File struct {
-	RelativePath string
-	Content      []byte
 }
 
 const ArtifactoryTokenEnvKey = "ARTIFACTORY_TOKEN"

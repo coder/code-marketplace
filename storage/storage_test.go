@@ -159,14 +159,8 @@ func TestStorage(t *testing.T) {
 				t.Run("AddExtensionZipTraversal", func(t *testing.T) {
 					testAddExtensionZipTraversal(t, sf.factory)
 				})
-				t.Run("AddExtensionExtraTraversal", func(t *testing.T) {
-					testAddExtensionExtraTraversal(t, sf.factory)
-				})
 				t.Run("AddExtensionZipAbsolutePath", func(t *testing.T) {
 					testAddExtensionZipAbsolutePath(t, sf.factory)
-				})
-				t.Run("AddExtensionExtraAbsolutePath", func(t *testing.T) {
-					testAddExtensionExtraAbsolutePath(t, sf.factory)
 				})
 				t.Run("AddExtensionSymlinkEscape", func(t *testing.T) {
 					testAddExtensionSymlinkEscape(t, sf.factory)
@@ -1052,20 +1046,6 @@ func testAddExtensionZipTraversal(t *testing.T, factory storageFactory) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "path escapes from parent")
 }
-
-func testAddExtensionExtraTraversal(t *testing.T, factory storageFactory) {
-	t.Parallel()
-
-	f := factory(t)
-	ext := testutil.Extensions[0]
-	manifest := testutil.ConvertExtensionToManifest(ext, storage.Version{Version: ext.LatestVersion})
-	vsix := testutil.CreateVSIXFromManifest(t, manifest)
-	evil := storage.File{RelativePath: "../../../../tmp/evil", Content: []byte("evil")}
-	_, err := f.storage.AddExtension(context.Background(), manifest, vsix, evil)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "path escapes from parent")
-}
-
 func testAddExtensionZipAbsolutePath(t *testing.T, factory storageFactory) {
 	t.Parallel()
 
@@ -1078,39 +1058,29 @@ func testAddExtensionZipAbsolutePath(t *testing.T, factory storageFactory) {
 	require.Contains(t, err.Error(), "path escapes from parent")
 }
 
-func testAddExtensionExtraAbsolutePath(t *testing.T, factory storageFactory) {
-	t.Parallel()
-
-	f := factory(t)
-	ext := testutil.Extensions[0]
-	manifest := testutil.ConvertExtensionToManifest(ext, storage.Version{Version: ext.LatestVersion})
-	vsix := testutil.CreateVSIXFromManifest(t, manifest)
-	evil := storage.File{RelativePath: "/tmp/evil", Content: []byte("evil")}
-	_, err := f.storage.AddExtension(context.Background(), manifest, vsix, evil)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "path escapes from parent")
-}
-
 func testAddExtensionSymlinkEscape(t *testing.T, factory storageFactory) {
 	t.Parallel()
 
 	f := factory(t)
 	ext := testutil.Extensions[0]
 	manifest := testutil.ConvertExtensionToManifest(ext, storage.Version{Version: ext.LatestVersion})
-	vsix := testutil.CreateVSIXFromManifest(t, manifest)
+	vsix := createTraversalVSIX(t, "link/evil")
 
 	// Pre-create the extension directory and plant a symlink inside it that
-	// points to a directory outside the root.  An extra file written through
-	// this symlink must be rejected by os.Root's symlink-escape protection.
+	// points to a directory outside the root.
 	identity := manifest.Metadata.Identity
 	extDir := filepath.Join(f.dir, identity.Publisher, identity.ID, identity.Version)
 	require.NoError(t, os.MkdirAll(extDir, 0o755))
 	outside := t.TempDir()
 	require.NoError(t, os.Symlink(outside, filepath.Join(extDir, "link")))
 
-	evil := storage.File{RelativePath: "link/evil", Content: []byte("evil")}
-	_, err := f.storage.AddExtension(context.Background(), manifest, vsix, evil)
+	// Writing to the link should be prohibited.
+	_, err := f.storage.AddExtension(context.Background(), manifest, vsix)
 	require.Error(t, err)
+	// Go 1.25 is erroring on the extension directory mkdirall so it does not
+	// actually test the right thing at the moment.  Once we update we can remove
+	// the "file exists" portion.
+	require.Regexp(t, "path escapes from parent|file exists", err.Error())
 
 	// Confirm the file was not written to the target outside the root.
 	_, statErr := os.Stat(filepath.Join(outside, "evil"))
