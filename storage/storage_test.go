@@ -1,8 +1,6 @@
 package storage_test
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"runtime"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -127,23 +126,23 @@ func TestNewStorage(t *testing.T) {
 func TestStorage(t *testing.T) {
 	t.Parallel()
 	factories := []struct {
-		name      string
-		factory   storageFactory
-		localOnly bool
+		name    string
+		factory storageFactory
+		local   bool
 	}{
 		{
-			name:      "Local",
-			factory:   localFactory,
-			localOnly: true,
+			name:    "Local",
+			factory: localFactory,
+			local:   true,
 		},
 		{
 			name:    "Artifactory",
 			factory: artifactoryFactory,
 		},
 		{
-			name:      "SignedLocal",
-			factory:   signed(true, localFactory),
-			localOnly: true,
+			name:    "SignedLocal",
+			factory: signed(true, localFactory),
+			local:   true,
 		},
 		{
 			name:    "SignedArtifactory",
@@ -153,19 +152,8 @@ func TestStorage(t *testing.T) {
 	for _, sf := range factories {
 		t.Run(sf.name, func(t *testing.T) {
 			t.Run("AddExtension", func(t *testing.T) {
-				testAddExtension(t, sf.factory)
+				testAddExtension(t, sf.factory, sf.local)
 			})
-			if sf.localOnly {
-				t.Run("AddExtensionZipTraversal", func(t *testing.T) {
-					testAddExtensionZipTraversal(t, sf.factory)
-				})
-				t.Run("AddExtensionZipAbsolutePath", func(t *testing.T) {
-					testAddExtensionZipAbsolutePath(t, sf.factory)
-				})
-				t.Run("AddExtensionSymlinkEscape", func(t *testing.T) {
-					testAddExtensionSymlinkEscape(t, sf.factory)
-				})
-			}
 			t.Run("RemoveExtension", func(t *testing.T) {
 				testRemoveExtension(t, sf.factory)
 			})
@@ -933,44 +921,56 @@ func TestReadVSIXPackageJson(t *testing.T) {
 	}
 }
 
-func testAddExtension(t *testing.T, factory storageFactory) {
+func testAddExtension(t *testing.T, factory storageFactory, local bool) {
 	t.Parallel()
 
-	tests := []struct {
+	type addTest struct {
 		// error is the expected error.
 		error string
 		// extension is the extension to add.  Use `vsix` to specify raw bytes
-		// instead.
+		// instead.  If both are not provided, defaults to testutil.Extensions[0].
 		extension testutil.Extension
 		// name is the name of the test.
 		name string
 		// version is the version of the extension to add.  Use `vsix` to specify
-		// raw bytes instead.
+		// raw bytes instead.  If both are not provided, defaults to the extension's
+		// latest version.
 		version storage.Version
 		// vsix contains the raw bytes of the extension to add.  If omitted it will
 		// be created from `extension` and `version`.  For non-error cases always
 		// use `extension` instead so we can check the result.
 		vsix []byte
-	}{
+		// files will be embedded into the vsix.  Ignored when providing raw bytes
+		// with `vsix`.
+		files []testutil.File
+		// setup, if set, will be ran before adding the extension.  The result
+		// will be passed to post.
+		setup func(t *testing.T, f testStorage) string
+		// post, if set, will be ran after the common test.  It is passed the result
+		// from setup, if there was one.
+		post func(t *testing.T, setupResult string)
+		// skip can be used for tests that only apply to one kind of storage.
+		skip bool
+	}
+
+	tests := []addTest{
 		{
-			name:      "OK",
-			extension: testutil.Extensions[0],
-			version:   storage.Version{Version: testutil.Extensions[0].LatestVersion},
+			name: "OK",
 		},
 		{
-			name:      "OKPlatform",
-			extension: testutil.Extensions[0],
-			version:   storage.Version{Version: testutil.Extensions[0].LatestVersion, TargetPlatform: storage.PlatformLinuxX64},
+			name: "OKPlatform",
+			version: storage.Version{
+				Version:        testutil.Extensions[0].LatestVersion,
+				TargetPlatform: storage.PlatformLinuxX64,
+			},
 		},
 		{
 			name:      "EmptyDependencies",
 			extension: testutil.Extensions[1],
-			version:   storage.Version{Version: testutil.Extensions[1].LatestVersion},
 		},
 		{
 			name:      "NoDependencies",
 			extension: testutil.Extensions[2],
-			version:   storage.Version{Version: testutil.Extensions[2].LatestVersion},
 		},
 		{
 			name:  "InvalidZip",
@@ -980,27 +980,147 @@ func testAddExtension(t *testing.T, factory storageFactory) {
 		{
 			name:      "CopyOverDirectory",
 			extension: testutil.Extensions[3],
-			version:   storage.Version{Version: testutil.Extensions[3].LatestVersion},
 			error:     "is a directory|found a folder",
+			setup: func(t *testing.T, f testStorage) string {
+				// Put a directory in the way of the vsix.
+				ext := testutil.Extensions[3]
+				vsixName := fmt.Sprintf("%s.%s-%s.vsix", ext.Publisher, ext.Name, ext.LatestVersion)
+				f.write([]byte("foo"), ext.Publisher, ext.Name, ext.LatestVersion, vsixName, "foo")
+				return ""
+			},
+		},
+		{
+			name:      "SymlinkEscape",
+			extension: testutil.Extensions[4],
+			files: []testutil.File{{
+				Name: "link/evil",
+				Body: "foo",
+			}},
+			setup: func(t *testing.T, f testStorage) string {
+				// Pre-create the extension's directory and plant a symlink inside it
+				// that points to a directory outside the root.
+				ext := testutil.Extensions[4]
+				extDir := filepath.Join(f.dir, ext.Publisher, ext.Name, ext.LatestVersion)
+				require.NoError(t, os.MkdirAll(extDir, 0o755))
+				outside := t.TempDir()
+				require.NoError(t, os.Symlink(outside, filepath.Join(extDir, "link")))
+				return filepath.Join(outside, "evil")
+			},
+			post: func(t *testing.T, file string) {
+				// Confirm no file was written to the target outside the root.
+				_, statErr := os.Stat(file)
+				require.True(t, os.IsNotExist(statErr))
+			},
+			// Go 1.25 is erroring on the extension directory mkdirall so it does not
+			// actually test the right thing at the moment.  Once we update we can
+			// remove the "file exists" portion.
+			error: "path escapes from parent|file exists",
+			skip:  !local,
 		},
 	}
 
-	// Put a directory in the way of the vsix.
-	f := factory(t)
-	ext := testutil.Extensions[3]
-	vsixName := fmt.Sprintf("%s.%s-%s.vsix", ext.Publisher, ext.Name, ext.LatestVersion)
-	f.write([]byte("foo"), ext.Publisher, ext.Name, ext.LatestVersion, vsixName, "foo")
+	// Valid file names.
+	for i, name := range []string{
+		"...",
+		"..foo",
+		"foo",
+		"./foo",
+		"foo..;bar",
+		"foo/bar?baz",
+		"foo/bar#baz",
+		"foo/bar&baz",
+		`foo\bar`,
+		"%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/foo/bar",
+		"..;",
+		"..;/..;/..;/..;/..;/foo/bar",
+		"foo/..;",
+		"foo/..;/..;",
+		"C#.tmLanguage.json",
+		"extension/foo;bar=baz.js",
+	} {
+		error := ""
+		if runtime.GOOS == "windows" {
+			switch {
+			// Windows will not allow ? in file names.
+			case strings.Contains(name, "?"):
+				error = "syntax is incorrect"
+			// Windows strips trailing dots, so "..." resolves to the directory.
+			case name == "...":
+				error = "is a directory|found a folder"
+			}
+		}
+		tests = append(tests, addTest{
+			name: fmt.Sprintf("ValidFile%d", i),
+			files: []testutil.File{{
+				Name: name,
+				Body: "foo",
+			}},
+			error: error,
+		})
+	}
+
+	// Path traversal file names.
+	for i, name := range []string{
+		"",
+		".",
+		"..",
+		"../../../../foo/bar",
+		"foo/../../../bar",
+		"foo/../../..",
+		"foo/..",
+		"/foo/bar",
+	} {
+		var error string
+		if local {
+			switch name {
+			case ".", "foo/..":
+				error = "is a directory"
+			case "":
+				error = "empty path"
+			default:
+				error = "path escapes from parent"
+			}
+		}
+		tests = append(tests, addTest{
+			name: fmt.Sprintf("InvalidFile%d", i),
+			files: []testutil.File{{
+				Name: name,
+				Body: "foo",
+			}},
+			error: error,
+		})
+	}
 
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+			if test.skip {
+				t.Skip()
+			}
+
+			f := factory(t)
+			extension := test.extension
+			if extension.Name == "" {
+				extension = testutil.Extensions[0]
+			}
+
+			version := test.version
+			if version.Version == "" {
+				version = storage.Version{Version: extension.LatestVersion}
+			}
+
 			expected := &storage.VSIXManifest{}
 			vsix := test.vsix
 			if vsix == nil {
-				expected = testutil.ConvertExtensionToManifest(test.extension, test.version)
-				vsix = testutil.CreateVSIXFromManifest(t, expected)
+				expected = testutil.ConvertExtensionToManifest(extension, version)
+				vsix = testutil.CreateVSIXFromManifest(t, expected, test.files...)
 			}
+
+			setupResult := ""
+			if test.setup != nil {
+				setupResult = test.setup(t, f)
+			}
+
 			location, err := f.storage.AddExtension(context.Background(), expected, vsix)
 			if test.error != "" {
 				require.Error(t, err)
@@ -1008,83 +1128,21 @@ func testAddExtension(t *testing.T, factory storageFactory) {
 			} else {
 				require.NoError(t, err)
 				// Should make mention of the extension path.
-				require.Contains(t, location, test.extension.Publisher)
-				require.Contains(t, location, test.extension.Name)
-				require.Contains(t, location, test.extension.LatestVersion)
-				if test.version.TargetPlatform != "" {
-					require.Contains(t, location, test.version.TargetPlatform)
+				require.Contains(t, location, extension.Publisher)
+				require.Contains(t, location, extension.Name)
+				require.Contains(t, location, extension.LatestVersion)
+				if version.TargetPlatform != "" {
+					require.Contains(t, location, version.TargetPlatform)
 				}
 				// There should be a manifest now.
-				require.True(t, f.exists(test.extension.Publisher, test.extension.Name, test.version.String(), "extension.vsixmanifest"))
+				require.True(t, f.exists(extension.Publisher, extension.Name, version.String(), "extension.vsixmanifest"))
+			}
+
+			if test.post != nil {
+				test.post(t, setupResult)
 			}
 		})
 	}
-}
-
-// createTraversalVSIX returns a valid zip whose sole entry has a path-traversal
-// name, used to test zip-slip protection in AddExtension.
-func createTraversalVSIX(t *testing.T, entryName string) []byte {
-	t.Helper()
-	buf := bytes.NewBuffer(nil)
-	zw := zip.NewWriter(buf)
-	fw, err := zw.Create(entryName)
-	require.NoError(t, err)
-	_, err = fw.Write([]byte("evil"))
-	require.NoError(t, err)
-	require.NoError(t, zw.Close())
-	return buf.Bytes()
-}
-
-func testAddExtensionZipTraversal(t *testing.T, factory storageFactory) {
-	t.Parallel()
-
-	f := factory(t)
-	ext := testutil.Extensions[0]
-	manifest := testutil.ConvertExtensionToManifest(ext, storage.Version{Version: ext.LatestVersion})
-	vsix := createTraversalVSIX(t, "../../../../tmp/evil")
-	_, err := f.storage.AddExtension(context.Background(), manifest, vsix)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "path escapes from parent")
-}
-func testAddExtensionZipAbsolutePath(t *testing.T, factory storageFactory) {
-	t.Parallel()
-
-	f := factory(t)
-	ext := testutil.Extensions[0]
-	manifest := testutil.ConvertExtensionToManifest(ext, storage.Version{Version: ext.LatestVersion})
-	vsix := createTraversalVSIX(t, "/tmp/evil")
-	_, err := f.storage.AddExtension(context.Background(), manifest, vsix)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "path escapes from parent")
-}
-
-func testAddExtensionSymlinkEscape(t *testing.T, factory storageFactory) {
-	t.Parallel()
-
-	f := factory(t)
-	ext := testutil.Extensions[0]
-	manifest := testutil.ConvertExtensionToManifest(ext, storage.Version{Version: ext.LatestVersion})
-	vsix := createTraversalVSIX(t, "link/evil")
-
-	// Pre-create the extension directory and plant a symlink inside it that
-	// points to a directory outside the root.
-	identity := manifest.Metadata.Identity
-	extDir := filepath.Join(f.dir, identity.Publisher, identity.ID, identity.Version)
-	require.NoError(t, os.MkdirAll(extDir, 0o755))
-	outside := t.TempDir()
-	require.NoError(t, os.Symlink(outside, filepath.Join(extDir, "link")))
-
-	// Writing to the link should be prohibited.
-	_, err := f.storage.AddExtension(context.Background(), manifest, vsix)
-	require.Error(t, err)
-	// Go 1.25 is erroring on the extension directory mkdirall so it does not
-	// actually test the right thing at the moment.  Once we update we can remove
-	// the "file exists" portion.
-	require.Regexp(t, "path escapes from parent|file exists", err.Error())
-
-	// Confirm the file was not written to the target outside the root.
-	_, statErr := os.Stat(filepath.Join(outside, "evil"))
-	require.True(t, os.IsNotExist(statErr))
 }
 
 func testRemoveExtension(t *testing.T, factory storageFactory) {
