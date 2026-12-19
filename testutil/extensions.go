@@ -148,50 +148,66 @@ func ConvertExtensionToManifestBytes(t *testing.T, ext Extension, version storag
 	return manifestBytes
 }
 
+type File struct {
+	Name        string
+	Body        string
+	Addressable bool
+}
+
+// CreateVSIX returns the bytes for a VSIX file containing the provided raw
+// manifest and package.json bytes (if not nil), an icon, and the provided
+// files.
+func CreateVSIX(t *testing.T, manifestBytes []byte, packageJSONBytes []byte, files ...File) []byte {
+	byteFiles := []file{{"icon.png", []byte("fake icon")}}
+	if manifestBytes != nil {
+		byteFiles = append(byteFiles, file{"extension.vsixmanifest", manifestBytes})
+	}
+	if packageJSONBytes != nil {
+		byteFiles = append(byteFiles, file{"extension/package.json", packageJSONBytes})
+	}
+	for _, f := range files {
+		byteFiles = append(byteFiles, file{f.Name, []byte(f.Body)})
+	}
+	return doCreateVSIX(t, byteFiles)
+}
+
+// CreateVSIXFromManifest returns the bytes for a VSIX file containing the
+// provided manifest, an icon, and the provided files.
+func CreateVSIXFromManifest(t *testing.T, manifest *storage.VSIXManifest, files ...File) []byte {
+	manifestBytes, err := xml.Marshal(manifest)
+	require.NoError(t, err)
+	return CreateVSIX(t, manifestBytes, nil, files...)
+}
+
+// CreateVSIXFromPackageJSON returns the bytes for a VSIX file containing the
+// provided package.json, an icon, and the provided files.
+func CreateVSIXFromPackageJSON(t *testing.T, packageJSON *storage.VSIXPackageJSON, files ...File) []byte {
+	packageJSONBytes, err := json.Marshal(packageJSON)
+	require.NoError(t, err)
+	return CreateVSIX(t, nil, packageJSONBytes, files...)
+}
+
+// CreateVSIXFromExtension returns the bytes for a VSIX file containing the
+// manifest for the provided test extension, an icon, and the provided files.
+func CreateVSIXFromExtension(t *testing.T, ext Extension, version storage.Version, files ...File) []byte {
+	return CreateVSIXFromManifest(t, ConvertExtensionToManifest(ext, version), files...)
+}
+
 type file struct {
 	name string
 	body []byte
 }
 
-// createVSIX returns the bytes for a VSIX file containing the provided raw
-// manifest and package.json bytes (if not nil) and an icon.
-func CreateVSIX(t *testing.T, manifestBytes []byte, packageJSONBytes []byte) []byte {
-	files := []file{{"icon.png", []byte("fake icon")}}
-	if manifestBytes != nil {
-		files = append(files, file{"extension.vsixmanifest", manifestBytes})
-	}
-	if packageJSONBytes != nil {
-		files = append(files, file{"extension/package.json", packageJSONBytes})
-	}
+func doCreateVSIX(t *testing.T, files []file) []byte {
+	t.Helper()
 	buf := bytes.NewBuffer(nil)
 	zw := zip.NewWriter(buf)
 	for _, file := range files {
 		fw, err := zw.Create(file.name)
 		require.NoError(t, err)
-		_, err = fw.Write([]byte(file.body))
+		_, err = fw.Write(file.body)
 		require.NoError(t, err)
 	}
-	err := zw.Close()
-	require.NoError(t, err)
+	require.NoError(t, zw.Close())
 	return buf.Bytes()
-}
-
-// CreateVSIXFromManifest returns the bytes for a VSIX file containing the
-// provided manifest and an icon.
-func CreateVSIXFromManifest(t *testing.T, manifest *storage.VSIXManifest) []byte {
-	manifestBytes, err := xml.Marshal(manifest)
-	require.NoError(t, err)
-	return CreateVSIX(t, manifestBytes, nil)
-}
-
-func CreateVSIXFromPackageJSON(t *testing.T, packageJSON *storage.VSIXPackageJSON) []byte {
-	packageJSONBytes, err := json.Marshal(packageJSON)
-	require.NoError(t, err)
-	return CreateVSIX(t, nil, packageJSONBytes)
-}
-
-// CreateVSIXFromExtension returns the bytes for a VSIX file containing the
-// manifest for the provided test extension and an icon.
-func CreateVSIXFromExtension(t *testing.T, ext Extension, version storage.Version) []byte {
-	return CreateVSIXFromManifest(t, ConvertExtensionToManifest(ext, version))
 }

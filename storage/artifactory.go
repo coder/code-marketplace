@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"sort"
@@ -247,9 +249,38 @@ func (s *Artifactory) AddExtension(ctx context.Context, manifest *VSIXManifest, 
 		}
 	}
 
-	err := easyzip.ExtractZip(vsix, func(name string, r io.Reader) error {
-		if util.Contains(assets, name) || (browser != "" && strings.HasPrefix(name, browser)) {
-			_, err := s.upload(ctx, path.Join(dir, name), r)
+	shouldUpload := func(name string) bool {
+		return util.Contains(assets, name) ||
+			(browser != "" && strings.HasPrefix(name, browser))
+	}
+
+	// Validate every path beforehand instead of while uploading to avoid a
+	// partial upload.
+	_, err := easyzip.WalkZip(vsix, func(zf *zip.File) (stop bool, err error) {
+		if shouldUpload(zf.Name) {
+			// Return similar errors as os.OpenRoot().
+			if zf.Name == "" {
+				return false, xerrors.Errorf("empty path")
+			}
+			cleaned := EscapePath(zf.Name)
+			if cleaned == "." {
+				return false, xerrors.Errorf("%s: is a directory", zf.Name)
+			}
+			if cleaned == ".." ||
+				path.IsAbs(cleaned) ||
+				strings.HasPrefix(cleaned, "../") {
+				return false, xerrors.Errorf("path escapes from parent: %q", zf.Name)
+			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		return "", err
+	}
+
+	err = easyzip.ExtractZip(vsix, func(name string, r io.Reader) error {
+		if shouldUpload(name) {
+			_, err := s.upload(ctx, path.Join(dir, EscapePath(name)), r)
 			return err
 		}
 		return nil
@@ -434,4 +465,14 @@ func (s *Artifactory) Versions(ctx context.Context, publisher, name string) ([]V
 	}
 	sort.Sort(ByVersion(versions))
 	return versions, nil
+}
+
+// EscapePath escapes each segment of the provided file name then runs
+// path.Clean on the result.
+func EscapePath(name string) string {
+	var parts []string
+	for part := range strings.SplitSeq(name, "/") {
+		parts = append(parts, url.PathEscape(part))
+	}
+	return path.Clean(strings.Join(parts, "/"))
 }
