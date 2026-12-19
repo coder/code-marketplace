@@ -644,7 +644,31 @@ func TestReadVSIXManifest(t *testing.T) {
 					Identity: storage.VSIXIdentity{
 						Publisher: "foo",
 						ID:        "bar",
-						Version:   "baz",
+						Version:   "1.2.3",
+					},
+				},
+			},
+		},
+		{
+			name: "CaseInsensitive",
+			manifest: &storage.VSIXManifest{
+				Metadata: storage.VSIXMetadata{
+					Identity: storage.VSIXIdentity{
+						Publisher: "fOo",
+						ID:        "bAr",
+						Version:   "1.2.3",
+					},
+				},
+			},
+		},
+		{
+			name: "Underscores",
+			manifest: &storage.VSIXManifest{
+				Metadata: storage.VSIXMetadata{
+					Identity: storage.VSIXIdentity{
+						Publisher: "f_o",
+						ID:        "b_r",
+						Version:   "1.2.3",
 					},
 				},
 			},
@@ -656,7 +680,7 @@ func TestReadVSIXManifest(t *testing.T) {
 					Identity: storage.VSIXIdentity{
 						Publisher: "foo",
 						ID:        "bar",
-						Version:   "baz",
+						Version:   "1.2.3",
 					},
 					GalleryFlags: "Public Preview",
 				},
@@ -666,7 +690,7 @@ func TestReadVSIXManifest(t *testing.T) {
 					Identity: storage.VSIXIdentity{
 						Publisher: "foo",
 						ID:        "bar",
-						Version:   "baz",
+						Version:   "1.2.3",
 					},
 					GalleryFlags: "public, preview",
 				},
@@ -679,7 +703,7 @@ func TestReadVSIXManifest(t *testing.T) {
 					Identity: storage.VSIXIdentity{
 						Publisher: "foo",
 						ID:        "bar",
-						Version:   "baz",
+						Version:   "1.2.3",
 					},
 					GalleryFlags: "public, preview",
 				},
@@ -692,7 +716,7 @@ func TestReadVSIXManifest(t *testing.T) {
 					Identity: storage.VSIXIdentity{
 						Publisher: "foo",
 						ID:        "bar",
-						Version:   "baz",
+						Version:   "1.2.3",
 					},
 					GalleryFlags: "public,  preview",
 				},
@@ -702,7 +726,7 @@ func TestReadVSIXManifest(t *testing.T) {
 					Identity: storage.VSIXIdentity{
 						Publisher: "foo",
 						ID:        "bar",
-						Version:   "baz",
+						Version:   "1.2.3",
 					},
 					GalleryFlags: "public, preview",
 				},
@@ -715,7 +739,7 @@ func TestReadVSIXManifest(t *testing.T) {
 					Identity: storage.VSIXIdentity{
 						Publisher: "foo",
 						ID:        "bar",
-						Version:   "baz",
+						Version:   "1.2.3",
 					},
 					GalleryFlags: "public,preview",
 				},
@@ -743,12 +767,12 @@ func TestReadVSIXManifest(t *testing.T) {
 		},
 		{
 			name:  "ManifestMissingPublisher",
-			error: "publisher",
+			error: "did not contain a publisher",
 			vsix:  testutil.CreateVSIXFromManifest(t, &storage.VSIXManifest{}),
 		},
 		{
 			name:  "ManifestMissingID",
-			error: "ID",
+			error: "did not contain an ID",
 			manifest: &storage.VSIXManifest{
 				Metadata: storage.VSIXMetadata{
 					Identity: storage.VSIXIdentity{
@@ -759,7 +783,7 @@ func TestReadVSIXManifest(t *testing.T) {
 		},
 		{
 			name:  "ManifestMissingVersion",
-			error: "version",
+			error: "did not contain a version",
 			manifest: &storage.VSIXManifest{
 				Metadata: storage.VSIXMetadata{
 					Identity: storage.VSIXIdentity{
@@ -769,10 +793,62 @@ func TestReadVSIXManifest(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:  "ManifestInvalidPublisher",
+			error: "publisher must be alphanumeric",
+			manifest: &storage.VSIXManifest{
+				Metadata: storage.VSIXMetadata{
+					Identity: storage.VSIXIdentity{
+						Publisher: "../foo",
+						ID:        "bar",
+						Version:   "1.2.3",
+					},
+				},
+			},
+		},
+		{
+			name:  "ManifestInvalidID",
+			error: "ID must be alphanumeric",
+			manifest: &storage.VSIXManifest{
+				Metadata: storage.VSIXMetadata{
+					Identity: storage.VSIXIdentity{
+						Publisher: "foo",
+						ID:        "../bar",
+						Version:   "1.2.3",
+					},
+				},
+			},
+		},
+		{
+			name:  "ManifestInvalidVersion",
+			error: "version is not valid semver",
+			manifest: &storage.VSIXManifest{
+				Metadata: storage.VSIXMetadata{
+					Identity: storage.VSIXIdentity{
+						Publisher: "foo",
+						ID:        "bar",
+						Version:   "baz",
+					},
+				},
+			},
+		},
+		{
+			name:  "ManifestInvalidPlatform",
+			error: "unsupported platform",
+			manifest: &storage.VSIXManifest{
+				Metadata: storage.VSIXMetadata{
+					Identity: storage.VSIXIdentity{
+						Publisher:      "foo",
+						ID:             "bar",
+						Version:        "1.2.3",
+						TargetPlatform: "qux",
+					},
+				},
+			},
+		},
 	}
 
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			vsix := test.vsix

@@ -73,6 +73,34 @@ const (
 	PlatformUndefined Platform = "undefined"
 )
 
+func (p Platform) Valid() bool {
+	switch p {
+	case
+		PlatformWin32X64,
+		PlatformWin32Ia32,
+		PlatformWin32Arm64,
+
+		PlatformLinuxX64,
+		PlatformLinuxArm64,
+		PlatformLinuxArmhf,
+
+		PlatformAlpineX64,
+		PlatformAlpineArm64,
+
+		PlatformDarwinX64,
+		PlatformDarwinArm64,
+
+		PlatformWeb,
+
+		PlatformUniversal,
+		PlatformUnknown,
+		PlatformUndefined:
+		return true
+	default:
+		return false
+	}
+}
+
 // VSIXManifest implements XMLManifest.PackageManifest.Metadata.Identity.
 // https://github.com/microsoft/vscode-vsce/blob/main/src/xml.ts#L14
 type VSIXIdentity struct {
@@ -322,6 +350,11 @@ func parseVSIXManifest(reader io.Reader) (*VSIXManifest, error) {
 	return vm, nil
 }
 
+// https://github.com/microsoft/vscode-vsce/blob/main/src/validation.ts#L6
+// We also allow underscores since Open VSX allows it, and some internal
+// extensions may use it as well.
+var nameRe = regexp.MustCompile("(?i)^[a-z0-9][a-z0-9-_]*$")
+
 // validateManifest checks a manifest for issues.
 func validateManifest(manifest *VSIXManifest) error {
 	identity := manifest.Metadata.Identity
@@ -331,6 +364,14 @@ func validateManifest(manifest *VSIXManifest) error {
 		return xerrors.Errorf("manifest did not contain an ID")
 	} else if identity.Version == "" {
 		return xerrors.Errorf("manifest did not contain a version")
+	} else if !nameRe.MatchString(identity.Publisher) {
+		return xerrors.Errorf("publisher must be alphanumeric with dashes, got %q", identity.Publisher)
+	} else if !nameRe.MatchString(identity.ID) {
+		return xerrors.Errorf("ID must be alphanumeric with dashes, got %q", identity.ID)
+	} else if !semver.IsValid("v" + identity.Version) { // Go's semver library requires a v prefix.
+		return xerrors.Errorf("version is not valid semver, got %q", identity.Version)
+	} else if identity.TargetPlatform != "" && !identity.TargetPlatform.Valid() {
+		return xerrors.Errorf("got unsupported platform %q", identity.TargetPlatform)
 	}
 
 	return nil

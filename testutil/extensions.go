@@ -87,8 +87,8 @@ var Extensions = []Extension{
 				Value: "",
 			},
 		},
-		Versions:      []storage.Version{{Version: "version1"}},
-		LatestVersion: "version1",
+		Versions:      []storage.Version{{Version: "1.0.0"}},
+		LatestVersion: "1.0.0",
 	},
 	{
 		Publisher:     "bar",
@@ -96,8 +96,8 @@ var Extensions = []Extension{
 		Description:   "squigly foo and more foo bar baz",
 		Tags:          "tag1,tag2",
 		Categories:    "category1,category2",
-		Versions:      []storage.Version{{Version: "version1"}, {Version: "version2"}},
-		LatestVersion: "version2",
+		Versions:      []storage.Version{{Version: "1.0.0"}, {Version: "2.0.0"}},
+		LatestVersion: "2.0.0",
 	},
 	{
 		Publisher:     "fred",
@@ -105,8 +105,8 @@ var Extensions = []Extension{
 		Description:   "frobbles the frobnozzle",
 		Tags:          "tag3,tag4,tag5",
 		Categories:    "category1",
-		Versions:      []storage.Version{{Version: "version1"}, {Version: "version2"}},
-		LatestVersion: "version2",
+		Versions:      []storage.Version{{Version: "1.0.0"}, {Version: "2.0.0"}},
+		LatestVersion: "2.0.0",
 	},
 	{
 		Publisher:     "qqqqqqqqqqq",
@@ -114,8 +114,8 @@ var Extensions = []Extension{
 		Description:   "qqqqqqqqqqqqqqqqqqq",
 		Tags:          "qq,qqq,qqqq",
 		Categories:    "q",
-		Versions:      []storage.Version{{Version: "qqq"}, {Version: "q"}},
-		LatestVersion: "qqq",
+		Versions:      []storage.Version{{Version: "3.0.0"}, {Version: "2.1.3"}},
+		LatestVersion: "3.0.0",
 	},
 }
 
