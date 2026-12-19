@@ -199,7 +199,8 @@ func artifactoryFactory(t *testing.T) testStorage {
 			defer res.Body.Close()
 		},
 		exists: func(elem ...string) bool {
-			req, err := http.NewRequest(http.MethodGet, uri+path.Join(repo, path.Join(elem...)), nil)
+			cleaned := storage.EscapePath(path.Join(elem...))
+			req, err := http.NewRequest(http.MethodGet, uri+path.Join(repo, cleaned), nil)
 			require.NoError(t, err)
 			req.Header.Add("Authorization", fmt.Sprintf("Bearer %s", token))
 			res, err := http.DefaultClient.Do(req)

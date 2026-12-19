@@ -149,8 +149,9 @@ func ConvertExtensionToManifestBytes(t *testing.T, ext Extension, version storag
 }
 
 type File struct {
-	Name string
-	Body string
+	Name        string
+	Body        string
+	Addressable bool
 }
 
 // CreateVSIX returns the bytes for a VSIX file containing the provided raw

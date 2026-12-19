@@ -1052,8 +1052,9 @@ func testAddExtension(t *testing.T, factory storageFactory, local bool) {
 		tests = append(tests, addTest{
 			name: fmt.Sprintf("ValidFile%d", i),
 			files: []testutil.File{{
-				Name: name,
-				Body: "foo",
+				Name:        name,
+				Body:        "foo",
+				Addressable: true,
 			}},
 			error: error,
 		})
@@ -1070,26 +1071,37 @@ func testAddExtension(t *testing.T, factory storageFactory, local bool) {
 		"foo/..",
 		"/foo/bar",
 	} {
-		var error string
-		if local {
-			switch name {
-			case ".", "foo/..":
-				error = "is a directory"
-			case "":
-				error = "empty path"
-			default:
-				error = "path escapes from parent"
-			}
+		error := "path escapes from parent"
+		switch name {
+		case ".", "foo/..":
+			error = "is a directory"
+		case "":
+			error = "empty path"
 		}
 		tests = append(tests, addTest{
 			name: fmt.Sprintf("InvalidFile%d", i),
 			files: []testutil.File{{
-				Name: name,
-				Body: "foo",
+				Name:        name,
+				Body:        "foo",
+				Addressable: true,
 			}},
 			error: error,
 		})
 	}
+
+	// Artifactory omits non-addressable; local extracts everything.
+	addrErr := "path escapes from parent"
+	if !local {
+		addrErr = ""
+	}
+	tests = append(tests, addTest{
+		name: "IgnoreInvalidNonAddressable",
+		files: []testutil.File{{
+			Name: "../ignored",
+			Body: "foo",
+		}},
+		error: addrErr,
+	})
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1113,6 +1125,15 @@ func testAddExtension(t *testing.T, factory storageFactory, local bool) {
 			vsix := test.vsix
 			if vsix == nil {
 				expected = testutil.ConvertExtensionToManifest(extension, version)
+				for _, fi := range test.files {
+					if fi.Addressable {
+						expected.Assets.Asset = append(expected.Assets.Asset, storage.VSIXAsset{
+							Type:        storage.VSIXAssetType,
+							Path:        fi.Name,
+							Addressable: "true",
+						})
+					}
+				}
 				vsix = testutil.CreateVSIXFromManifest(t, expected, test.files...)
 			}
 
@@ -1136,6 +1157,14 @@ func testAddExtension(t *testing.T, factory storageFactory, local bool) {
 				}
 				// There should be a manifest now.
 				require.True(t, f.exists(extension.Publisher, extension.Name, version.String(), "extension.vsixmanifest"))
+				// Files should have been written (or not).
+				for _, fi := range test.files {
+					if fi.Addressable || local {
+						require.True(t, f.exists(extension.Publisher, extension.Name, version.String(), fi.Name))
+					} else {
+						require.False(t, f.exists(extension.Publisher, extension.Name, version.String(), fi.Name))
+					}
+				}
 			}
 
 			if test.post != nil {
