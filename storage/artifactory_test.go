@@ -13,8 +13,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -22,6 +24,7 @@ import (
 	"cdr.dev/slog/sloggers/slogtest"
 	"github.com/coder/code-marketplace/api/httpapi"
 	"github.com/coder/code-marketplace/storage"
+	"github.com/coder/code-marketplace/testutil"
 )
 
 const ArtifactoryURIEnvKey = "ARTIFACTORY_URI"
@@ -210,4 +213,124 @@ func artifactoryFactory(t *testing.T) testStorage {
 			return res.StatusCode == http.StatusOK
 		},
 	}
+}
+
+func TestArtifactoryListCacheOnFailure(t *testing.T) {
+	t.Parallel()
+
+	const cacheDuration = 100 * time.Millisecond
+	ext := testutil.Extensions[0]
+
+	setup := func(t *testing.T, initialFail bool, duration time.Duration) (storage.Storage, *atomic.Bool, *atomic.Int32) {
+		t.Helper()
+		var fail atomic.Bool
+		var calls atomic.Int32
+		fail.Store(initialFail)
+		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/api/storage/") {
+				calls.Add(1)
+				if fail.Load() {
+					httpapi.Write(rw, http.StatusServiceUnavailable, &storage.ArtifactoryResponse{})
+					return
+				}
+				httpapi.Write(rw, http.StatusOK, &storage.ArtifactoryList{
+					Files: []storage.ArtifactoryFile{
+						{URI: "/" + ext.Publisher + "/" + ext.Name + "/" + ext.LatestVersion, Folder: true},
+					},
+				})
+				return
+			}
+			_, _ = rw.Write(testutil.ConvertExtensionToManifestBytes(t, ext, storage.Version{Version: ext.LatestVersion}))
+		}))
+		t.Cleanup(srv.Close)
+
+		s, err := storage.NewArtifactoryStorage(context.Background(), &storage.ArtifactoryOptions{
+			ListCacheDuration: duration,
+			Logger:            slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}).Leveled(slog.LevelInfo),
+			Repo:              "extensions",
+			Token:             "mock",
+			URI:               srv.URL,
+		})
+		require.NoError(t, err)
+		return s, &fail, &calls
+	}
+
+	count := func(ctx context.Context, s storage.Storage) (int, error) {
+		n := 0
+		err := s.WalkExtensions(ctx, func(*storage.VSIXManifest, []storage.Version) error {
+			n++
+			return nil
+		})
+		return n, err
+	}
+
+	t.Run("Control", func(t *testing.T) {
+		t.Parallel()
+		s, _, _ := setup(t, false, cacheDuration)
+		time.Sleep(cacheDuration + 20*time.Millisecond)
+		n, err := count(context.Background(), s)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	})
+
+	t.Run("ClientCancels", func(t *testing.T) {
+		t.Parallel()
+		s, _, _ := setup(t, false, cacheDuration)
+		time.Sleep(cacheDuration + 20*time.Millisecond)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		n, err := count(ctx, s)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+
+		n, err = count(context.Background(), s)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	})
+
+	t.Run("Transient503", func(t *testing.T) {
+		t.Parallel()
+		s, fail, _ := setup(t, false, cacheDuration)
+		time.Sleep(cacheDuration + 20*time.Millisecond)
+
+		fail.Store(true)
+		n, err := count(context.Background(), s)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+
+		fail.Store(false)
+		n, err = count(context.Background(), s)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	})
+
+	t.Run("Sustained503ThrottlesRetries", func(t *testing.T) {
+		t.Parallel()
+		s, fail, calls := setup(t, false, cacheDuration)
+		time.Sleep(cacheDuration + 20*time.Millisecond)
+
+		fail.Store(true)
+		calls.Store(0)
+
+		n, err := count(context.Background(), s)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+
+		n, err = count(context.Background(), s)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+
+		require.Equal(t, int32(1), calls.Load())
+	})
+
+	t.Run("Startup503", func(t *testing.T) {
+		t.Parallel()
+		s, fail, _ := setup(t, true, time.Minute)
+		fail.Store(false)
+
+		n, err := count(context.Background(), s)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	})
 }

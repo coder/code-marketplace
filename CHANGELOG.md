@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- Avoid caching failed Artifactory extension list requests so transient errors
+  or canceled client requests do not empty the marketplace until the cache
+  expires.
+
 ## [2.4.2](https://github.com/coder/code-marketplace/releases/tag/v2.4.2) - 2026-04-02
 
 ### Security
