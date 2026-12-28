@@ -351,6 +351,11 @@ func (s *Artifactory) listWithCache(ctx context.Context) *[]ArtifactoryFile {
 		list, _, err := s.list(ctx, "/", 3)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			s.logger.Error(ctx, "Error reading extensions", slog.Error(err))
+			// Do not cache the failure. Keep serving the last good list, if any.
+			if s.listCache == nil {
+				return &[]ArtifactoryFile{}
+			}
+			return s.listCache
 		}
 		s.listCache = &list
 	}
